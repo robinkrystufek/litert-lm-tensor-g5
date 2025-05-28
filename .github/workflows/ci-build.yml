@@ -50,7 +50,8 @@ jobs:
             //runtime/core:all \
             //runtime/engine:all \
             //runtime/executor:all \
-            //runtime/util:all
+            //runtime/util:all \
+            --test_output=errors
 
       - name: Setup Android NDK
         uses: nttld/setup-ndk@v1
