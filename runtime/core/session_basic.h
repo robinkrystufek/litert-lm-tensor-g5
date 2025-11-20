@@ -121,23 +121,6 @@ class SessionBasic : public Engine::Session {
 
   const Tokenizer& GetTokenizer() const override { return tokenizer_; }
 
-  // Util function for applying the prompt templates.
-  // input: The input text to apply the prompt templates.
-  // is_first_chunk: Whether the input is the first chunk of the turn.
-  // is_last_chunk: Whether the input is the last chunk of the turn.
-  // The output is the text input after applying the proper prompt templates.
-  // TODO - b/453312248: This is a temporary solution to add required templates
-  // to the input. Should be removed once the prompt templates are properly
-  // handled via the conversation layer.
-  absl::StatusOr<std::vector<InputData>> ApplyPromptTemplates(
-      const std::vector<InputData>& contents);
-
-  // Preprocesses the input contents. This function is used for pre-processing
-  // the input contents before sending them to the LLM executor.
-  // Text input will be preprocessed by the tokenizer.
-  absl::StatusOr<std::vector<InputData>> PreprocessContents(
-      const std::vector<InputData>& contents);
-
   // Util function for creating the combined ExecutorInputs from the
   // preprocessed contents.
   // TODO - b/436674053: Modulize the preprocessing logic into a separate
@@ -177,13 +160,6 @@ class SessionBasic : public Engine::Session {
   absl::Status DecodeInternalStreaming(
       absl::AnyInvocable<void(absl::StatusOr<Responses>)> callback,
       const DecodeConfig& decode_config);
-
-  // The util function to convert the string to processed input text.
-  absl::StatusOr<InputText> StringToProcessedInputText(absl::string_view text);
-
-  // The util function to get the BOS string if there is a valid BOS token id.
-  // Otherwise, return an empty string.
-  absl::StatusOr<std::string> MaybeGetBosString();
 
   // The executor used for run the LLM for prefill/decode.
   LlmExecutor& executor_;
