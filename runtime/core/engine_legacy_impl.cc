@@ -128,6 +128,20 @@ class EngineImpl : public Engine {
     ABSL_QCHECK_OK(WaitUntilDone(Engine::kDefaultTimeout));
   }
 
+  // Constructor for EngineImpl.
+  //
+  // Arguments:
+  //   engine_settings: The settings for the engine.
+  //   model_resources: The model resources, which must outlive the executor.
+  //   executor: The executor for prefilling and decoding.
+  //   task_tokenizer: The task tokenizer, this is needed for .task and .tflite
+  //     tokenizer.
+  //     TODO(hoko): Remove this argument.
+  //   tokenizer: The tokenizer from the task file.
+  //   vision_executor: The vision executor for visual tasks.
+  //   audio_executor: The audio executor for audio tasks.
+  //   benchmark_info: The benchmark info for the engine.
+  //   worker_thread_pool: The thread pool for the engine to execute the works.
   explicit EngineImpl(
       EngineSettings engine_settings,
       std::unique_ptr<oi::ExecutorModelResources> model_resources,
@@ -158,10 +172,10 @@ class EngineImpl : public Engine {
     // sampler component.
     config.GetMutableSamplerParams().set_type(
         proto::SamplerParameters::TYPE_UNSPECIFIED);
-    return InitializeSession(executor_.get(), tokenizer_,
-                             vision_executor_.get(), audio_executor_.get(),
-                             config, benchmark_info_,
-                             worker_thread_pool_.get());
+    return InitializeSessionBasic(executor_.get(), tokenizer_,
+                                  vision_executor_.get(), audio_executor_.get(),
+                                  config, benchmark_info_,
+                                  worker_thread_pool_.get());
   }
 
   absl::Status WaitUntilDone(absl::Duration timeout) override {
@@ -230,7 +244,7 @@ absl::StatusOr<std::unique_ptr<Engine>> Engine::CreateEngine(
   std::unique_ptr<Tokenizer> task_tokenizer;
   Tokenizer* tokenizer = nullptr;
   if (model_resources->litert_lm_model_resources == nullptr) {
-    // Handle the .task file format.
+    // Handle the .task and .tflite file format.
     ASSIGN_OR_RETURN(auto resources, ModelAssetBundleResources::Create(
                                          /*tag=*/"", scoped_model_file));
     if (benchmark_info.has_value()) {
