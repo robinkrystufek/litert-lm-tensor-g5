@@ -14,7 +14,7 @@
 
 load("@com_google_protobuf//bazel:cc_proto_library.bzl", "cc_proto_library")
 load("@com_google_protobuf//bazel:proto_library.bzl", "proto_library")
-load("@rules_rust_protobuf//:defs.bzl", "rust_proto_library")
+load("@com_google_protobuf//rust:defs.bzl", "rust_proto_library")
 
 package(
     default_visibility = [
