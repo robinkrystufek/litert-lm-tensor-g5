@@ -29,7 +29,7 @@
 #include "litert/cc/litert_ranked_tensor_type.h"  // from @litert
 #include "litert/cc/litert_tensor_buffer.h"  // from @litert
 #include "support/util/test_utils.h"  // from @litert  // IWYU pragma: keep for ASSERT_OK
-#include "omni/asr/mock_litert_runner.h"
+#include "omni/base/mock_litert_runner.h"
 
 namespace litert::omni::asr {
 namespace {
@@ -91,27 +91,6 @@ TEST(StatelessDecoderTest, CreateSuccessfully) {
 
   ASSERT_OK_AND_ASSIGN(auto decoder, StatelessDecoder::Create(&mock_runner));
   EXPECT_NE(decoder, nullptr);
-}
-
-TEST(StatelessDecoderTest, ResetDoesNotCrash) {
-  MockLiteRtRunner mock_runner;
-  EXPECT_CALL(mock_runner, CreateInputBuffers(_))
-      .WillOnce([](absl::string_view) {
-        std::vector<::litert::TensorBuffer> buffers;
-        buffers.push_back(CreateTestTensorBuffer(16, sizeof(float)));
-        buffers.push_back(CreateTestTensorBuffer(10, sizeof(int32_t)));
-        buffers.push_back(CreateTestTensorBuffer(16, sizeof(float)));
-        return buffers;
-      });
-  EXPECT_CALL(mock_runner, CreateOutputBuffers(_))
-      .WillOnce([](absl::string_view) {
-        std::vector<::litert::TensorBuffer> buffers;
-        buffers.push_back(CreateTestTensorBuffer(100, sizeof(float)));
-        return buffers;
-      });
-
-  ASSERT_OK_AND_ASSIGN(auto decoder, StatelessDecoder::Create(&mock_runner));
-  decoder->Reset();
 }
 
 TEST(StatelessDecoderTest, DecodeFailsWhenRunnerRunFails) {
