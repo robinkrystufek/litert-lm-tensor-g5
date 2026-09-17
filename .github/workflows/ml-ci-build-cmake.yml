@@ -82,6 +82,11 @@ jobs:
             apt-file && apt-file update
           git lfs install
 
+
+      - name: Install UV
+        run: curl -LsSf https://astral.sh/uv/install.sh | sh
+
+
       - name: Install pytest
         run: python3 -m pip install --break-system-packages pytest==8.3.4
 
@@ -107,6 +112,8 @@ jobs:
         uses: ./.github/workflows/actions/cache-key-gen
         with:
           cache-name: 'ccache'
+          presubmit-name: 'presubmit-linux-cmake'
+
           os: ${{ runner.os }}
 
       - name: Keys - Prebuild Deps
@@ -114,6 +121,8 @@ jobs:
         uses: ./.github/workflows/actions/cache-key-gen
         with:
           cache-name: 'prebuild-deps'
+          presubmit-name: 'presubmit-linux-cmake'
+
           os: ${{ runner.os }}
 
       - name: Keys - LiteRT LM Deps
@@ -121,6 +130,8 @@ jobs:
         uses: ./.github/workflows/actions/cache-key-gen
         with:
           cache-name: 'litert-lm-deps'
+          presubmit-name: 'presubmit-linux-cmake'
+
           os: ${{ runner.os }}
 
       - name: Keys - LiteRT LM Sources
@@ -128,6 +139,7 @@ jobs:
         uses: ./.github/workflows/actions/cache-key-gen
         with:
           cache-name: 'litert-lm'
+          presubmit-name: 'presubmit-linux-cmake'
           os: ${{ runner.os }}
           pr-hash: ${{ steps.src-hash.outputs.hash }}
 
@@ -207,7 +219,7 @@ jobs:
         id: restore-prebuild-deps
         with:
           mode: 'restore'
-          target-dir: 'cmake/build/prebuild/build'
+          target-dir: 'cmake/build/default/prebuild/build'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/prebuild-deps'
           cache-key: '${{ steps.keys-prebuild-deps.outputs.key }}'
           restore-key: '${{ steps.keys-prebuild-deps.outputs.restore-key }}'
@@ -219,7 +231,7 @@ jobs:
         id: restore-litert-lm-deps
         with:
           mode: 'restore'
-          target-dir: 'cmake/build/litert_lm/build'
+          target-dir: 'cmake/build/default/litert_lm/build'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/litert-lm-deps'
           cache-key: ${{ steps.keys-litert-lm-deps.outputs.key }}
           restore-key: ${{ steps.keys-litert-lm-deps.outputs.restore-key }}
@@ -231,7 +243,7 @@ jobs:
         id: restore-litert-lm
         with:
           mode: 'restore'
-          target-dir: 'cmake/build/litert_lm/build'
+          target-dir: 'cmake/build/default/litert_lm/build'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/litert-lm'
           cache-key: ${{ steps.keys-litert-lm.outputs.key }}
           restore-key: ${{ steps.keys-litert-lm.outputs.restore-key }}
@@ -269,16 +281,13 @@ jobs:
 
       - name: Configure CMake
         run: |
-          # The restored caches will populate external/ and _deps/ before this runs.
-          CXX=clang++ CC=clang cmake -B cmake/build -G "Unix Makefiles" -S . \
-            -DCMAKE_BUILD_TYPE=Release \
-            -DENABLE_CCACHE=ON
+          cmake --preset default
 
       - name: Build
-        run: CXX=clang++ CC=clang cmake --build cmake/build --config Release --parallel 4
+        run: cmake --build cmake/build/default -j $(nproc)
 
       - name: Run pytest
-        run: pytest tools/pytest/ --backend=cpu --model-path=./models/gemma4/gemma-4-E2B-it.litertlm --build-system=cmake
+        run: pytest tools/pytest/ --build-name=default --backend=cpu --model-path=./models/gemma4/gemma-4-E2B-it.litertlm --build-system=cmake
 
       - name: Save CCache to GCS
         uses: ./.github/workflows/actions/gcs-cache
@@ -298,7 +307,7 @@ jobs:
         continue-on-error: true
         with:
           mode: 'save'
-          target-dir: 'cmake/build/prebuild/build'
+          target-dir: 'cmake/build/default/prebuild/build'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/prebuild-deps'
           cache-key: ${{ steps.keys-prebuild-deps.outputs.key }}
           restore-key: ${{ steps.keys-prebuild-deps.outputs.restore-key }}
@@ -312,7 +321,7 @@ jobs:
         continue-on-error: true
         with:
           mode: 'save'
-          target-dir: 'cmake/build/litert_lm/build'
+          target-dir: 'cmake/build/default/litert_lm/build'
           target-subdirs: 'external third_party _deps'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/litert-lm-deps'
           cache-key: ${{ steps.keys-litert-lm-deps.outputs.key }}
@@ -326,7 +335,7 @@ jobs:
         continue-on-error: true
         with:
           mode: 'save'
-          target-dir: 'cmake/build/litert_lm/build'
+          target-dir: 'cmake/build/default/litert_lm/build'
           target-subdirs: 'c runtime schema support'
           bucket-url: 'gs://litert-lm-cicd/caches/linux/cmake/litert-lm'
           cache-key: ${{ steps.keys-litert-lm.outputs.key }}
