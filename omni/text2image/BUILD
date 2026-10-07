@@ -77,7 +77,6 @@ cc_library(
         "@litert//litert/cc:litert_macros",
         "@litert//litert/cc:litert_ranked_tensor_type",
         "@litert//litert/cc:litert_tensor_buffer",
-        "@litert//litert/cc:litert_tensor_buffer_types",
         "//omni/base:io_types",
         "//omni/base:litert_runner",
         "//omni/base:stage",
