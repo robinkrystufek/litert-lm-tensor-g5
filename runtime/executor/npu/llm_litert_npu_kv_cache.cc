@@ -180,7 +180,8 @@ absl::Status HWKVCacheUpdate(
     absl::flat_hash_map<absl::string_view, ::litert::TensorBuffer>& in_buffers,
     absl::flat_hash_map<absl::string_view, ::litert::TensorBuffer>& out_buffers,
     const NpuGraphLayout* layout,
-    const absl::flat_hash_map<absl::string_view, HWQuantParams>& quant_params) {
+    const absl::flat_hash_map<absl::string_view, HWQuantParams>& quant_params,
+    std::optional<int> retained_count) {
   RET_CHECK(layout != nullptr) << "layout must not be null";
   const auto* info_map = &layout->kv_cache_buffers;
   bool enable_ringbuffer = layout->uses_ringbuffer;
@@ -331,6 +332,12 @@ absl::Status HWKVCacheUpdate(
       }
     }
 
+    // Intersect the valid range with the retained verifier prefix. Keep
+    // slice_seq unchanged so copies retain the actual source stride.
+    if (retained_count.has_value()) {
+      real_len = std::min(
+          real_len, std::max<int64_t>(0, *retained_count - real_start));
+    }
     if (real_len == 0) {
       return absl::OkStatus();
     }
@@ -869,6 +876,16 @@ absl::StatusOr<NpuKVCache> NpuKVCache::Create(
       verify_input_buffers.insert_or_assign(
           CacheUpdateSignatures::kInputValidMask, std::move(valid_mask_buf));
     }
+    if (absl::c_find(verify_cache_input_names,
+                     CacheUpdateSignatures::kRetainedCount) !=
+        verify_cache_input_names.end()) {
+      LITERT_ASSIGN_OR_RETURN(
+          auto count, npu_auxiliary_compiled_model->CreateInputBuffer(
+                          verify_signature, CacheUpdateSignatures::kRetainedCount));
+      LITERT_RETURN_IF_ERROR(SetFirstElement(count, 0));
+      verify_input_buffers.insert_or_assign(
+          CacheUpdateSignatures::kRetainedCount, std::move(count));
+    }
   }
 
   InferenceContext cache_update_context(
@@ -991,13 +1008,20 @@ absl::Status NpuKVCache::SetVerifyPos(int start_step) {
   return absl::OkStatus();
 }
 
-absl::Status NpuKVCache::CommitVerifiedKVCache(int start_step,
-                                               absl::string_view signature) {
+absl::Status NpuKVCache::CommitVerifiedKVCache(
+    int start_step, absl::string_view signature,
+    std::optional<int> retained_count) {
   LITERT_RETURN_IF_ERROR(SetVerifyPos(start_step));
   if (method_ == KVCacheUpdateMethod::kWH) {
     return HWKVCacheUpdate(cache_update_context_.verify_input_buffers,
                            cache_update_context_.verify_output_buffers, layout_,
-                           kv_quant_params_);
+                           kv_quant_params_, retained_count);
+  }
+  auto& inputs = cache_update_context_.verify_input_buffers;
+  if (auto count = inputs.find(CacheUpdateSignatures::kRetainedCount);
+      count != inputs.end()) {
+    RET_CHECK(retained_count.has_value());
+    LITERT_RETURN_IF_ERROR(SetFirstElement(count->second, *retained_count));
   }
   absl::string_view sig =
       signature.empty() ? CacheUpdateSignatures::kVerifyCacheUpdate : signature;

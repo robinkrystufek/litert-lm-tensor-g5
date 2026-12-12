@@ -667,7 +667,7 @@ LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSetMinLogSeverity)(
       static_cast<litert::lm::LogSeverity>(log_severity));
 }
 
-LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateEngine)(
+static jlong nativeCreateEngineV0202(
     JNIEnv* env, jclass thiz, jstring model_path, jstring backend,
     jstring vision_backend, jstring audio_backend, jint max_num_tokens,
     jint max_num_images, jstring cache_dir, jboolean enable_benchmark,
@@ -677,9 +677,9 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateEngine)(
     jint max_vision_tokens_per_image, jint activation_data_type,
     jobject enable_ynnpack, jobject speculative_decoding_mode,
     jobject speculative_lenience, jobject gpu_use_ir_model,
-    jobject enable_neon_for_npu_greedy_sampling,
-    jobject use_hw_masking_for_npu, jobject use_hw_cache_update_for_npu,
-    jobject use_hw_ple_for_npu) {
+    bool enable_neon_for_npu_greedy_sampling,
+    bool use_hw_masking_for_npu, bool use_hw_cache_update_for_npu,
+    bool use_hw_ple_for_npu) {
   const char* model_path_chars = env->GetStringUTFChars(model_path, nullptr);
   std::string model_path_str(model_path_chars);
   env->ReleaseStringUTFChars(model_path, model_path_chars);
@@ -869,13 +869,13 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateEngine)(
                             .MutableBackendConfig<litert::lm::NpuConfig>();
       npu_config.ok()) {
     npu_config->enable_neon_for_npu_greedy_sampling =
-        GetOptionalBoolean(env, enable_neon_for_npu_greedy_sampling);
+        enable_neon_for_npu_greedy_sampling;
     npu_config->use_hw_masking_for_npu =
-        GetOptionalBoolean(env, use_hw_masking_for_npu);
+        use_hw_masking_for_npu;
     npu_config->use_hw_cache_update_for_npu =
-        GetOptionalBoolean(env, use_hw_cache_update_for_npu);
+        use_hw_cache_update_for_npu;
     npu_config->use_hw_ple_for_npu =
-        GetOptionalBoolean(env, use_hw_ple_for_npu);
+        use_hw_ple_for_npu;
     settings->GetMutableMainExecutorSettings().SetBackendConfig(*npu_config);
   }
   auto engine = EngineFactory::CreateDefault(*settings);
@@ -888,7 +888,7 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateEngine)(
   return reinterpret_cast<jlong>(engine->release());
 }
 
-LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateBenchmark)(
+static jlong nativeCreateBenchmarkV0202(
     JNIEnv* env, jclass thiz, jstring model_path, jstring backend,
     jstring vision_backend, jstring audio_backend, jint prefill_tokens,
     jint decode_tokens, jstring cache_dir, jstring main_npu_native_library_dir,
@@ -896,9 +896,9 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateBenchmark)(
     jobject enable_speculative_decoding, jobject enable_ynnpack,
     jint max_num_tokens, jobject speculative_decoding_mode,
     jobject speculative_lenience, jobject gpu_use_ir_model,
-    jobject enable_neon_for_npu_greedy_sampling,
-    jobject use_hw_masking_for_npu, jobject use_hw_cache_update_for_npu,
-    jobject use_hw_ple_for_npu) {
+    bool enable_neon_for_npu_greedy_sampling,
+    bool use_hw_masking_for_npu, bool use_hw_cache_update_for_npu,
+    bool use_hw_ple_for_npu) {
   const char* model_path_chars = env->GetStringUTFChars(model_path, nullptr);
   std::string model_path_str(model_path_chars);
   env->ReleaseStringUTFChars(model_path, model_path_chars);
@@ -1040,13 +1040,13 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateBenchmark)(
                             .MutableBackendConfig<litert::lm::NpuConfig>();
       npu_config.ok()) {
     npu_config->enable_neon_for_npu_greedy_sampling =
-        GetOptionalBoolean(env, enable_neon_for_npu_greedy_sampling);
+        enable_neon_for_npu_greedy_sampling;
     npu_config->use_hw_masking_for_npu =
-        GetOptionalBoolean(env, use_hw_masking_for_npu);
+        use_hw_masking_for_npu;
     npu_config->use_hw_cache_update_for_npu =
-        GetOptionalBoolean(env, use_hw_cache_update_for_npu);
+        use_hw_cache_update_for_npu;
     npu_config->use_hw_ple_for_npu =
-        GetOptionalBoolean(env, use_hw_ple_for_npu);
+        use_hw_ple_for_npu;
     settings->GetMutableMainExecutorSettings().SetBackendConfig(*npu_config);
   }
   auto& benchmark_params = settings->GetMutableBenchmarkParams();
@@ -1072,7 +1072,7 @@ JNI_METHOD(nativeDeleteEngine)(JNIEnv* env, jclass thiz, jlong engine_pointer) {
   delete reinterpret_cast<Engine*>(engine_pointer);
 }
 
-LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateSession)(
+static jlong nativeCreateSessionV0202(
     JNIEnv* env, jclass thiz, jlong engine_pointer, jobject sampler_config_obj,
     jstring lora_path_str, jstring audio_lora_path_str,
     jobject enable_speculative_decoding, jobject speculative_decoding_mode,
@@ -1355,7 +1355,7 @@ LITERTLM_JNIEXPORT jint JNICALL JNI_METHOD(nativeConversationGetTokenCount)(
   return *tokens_count;
 }
 
-LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
+static jlong nativeCreateConversationV0202(
     JNIEnv* env, jclass thiz, jlong engine_pointer, jobject sampler_config_obj,
     jstring messages_json_string, jstring tools_description_json_string,
     jstring channels_json_string, jstring extra_context_json_string,
@@ -1550,7 +1550,7 @@ LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCloneConversation)(
   return reinterpret_cast<jlong>(cloned_conversation->release());
 }
 
-LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
+static void nativeSendMessageAsyncV0202(
     JNIEnv* env, jclass thiz, jlong conversation_pointer,
     jstring messageJSONString, jstring extraContextJsonString, jobject callback,
     jobject visual_token_budget, jobject repetition_penalty_config_obj,
@@ -1715,7 +1715,7 @@ LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
   }
 }
 
-LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeSendMessage)(
+static jstring nativeSendMessageV0202(
     JNIEnv* env, jclass thiz, jlong conversation_pointer,
     jstring messageJSONString, jstring extraContextJsonString,
     jobject visual_token_budget, jobject repetition_penalty_config_obj,
@@ -2467,6 +2467,146 @@ LITERTLM_JNIEXPORT jobjectArray JNICALL JNI_METHOD(nativeComputeEmbeddingBatch)(
 
   env->DeleteLocalRef(response_cls);
   return result_array;
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateEngine)(
+    JNIEnv* env, jclass thiz, jstring model_path, jstring backend,
+    jstring vision_backend, jstring audio_backend, jint max_num_tokens,
+    jint max_num_images, jstring cache_dir, jboolean enable_benchmark,
+    jobject enable_speculative_decoding, jstring main_npu_native_library_dir,
+    jstring vision_npu_native_library_dir,
+    jstring audio_npu_native_library_dir, jint main_backend_num_threads,
+    jint audio_backend_num_threads, jint max_vision_tokens_per_image,
+    jint activation_data_type, jobject enable_ynnpack,
+    jobject speculative_decoding_mode) {
+  return nativeCreateEngineV0202(
+      env, thiz, model_path, backend, vision_backend, audio_backend,
+      max_num_tokens, max_num_images, cache_dir, enable_benchmark,
+      enable_speculative_decoding, main_npu_native_library_dir,
+      vision_npu_native_library_dir, audio_npu_native_library_dir,
+      main_backend_num_threads, audio_backend_num_threads,
+      max_vision_tokens_per_image, activation_data_type, enable_ynnpack,
+      speculative_decoding_mode, nullptr, nullptr, true, true, true,
+      true);
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateBenchmark)(
+    JNIEnv* env, jclass thiz, jstring model_path, jstring backend,
+    jstring vision_backend, jstring audio_backend, jint prefill_tokens,
+    jint decode_tokens, jstring cache_dir, jstring main_npu_native_library_dir,
+    jstring vision_npu_native_library_dir,
+    jstring audio_npu_native_library_dir, jobject enable_speculative_decoding,
+    jobject enable_ynnpack, jint max_num_tokens) {
+  return nativeCreateBenchmarkV0202(
+      env, thiz, model_path, backend, vision_backend, audio_backend,
+      prefill_tokens, decode_tokens, cache_dir, main_npu_native_library_dir,
+      vision_npu_native_library_dir, audio_npu_native_library_dir,
+      enable_speculative_decoding, enable_ynnpack, max_num_tokens, nullptr,
+      nullptr, nullptr, true, true, true, true);
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateSession)(
+    JNIEnv* env, jclass thiz, jlong engine_pointer, jobject sampler_config_obj,
+    jstring lora_path_str, jstring audio_lora_path_str,
+    jobject enable_speculative_decoding, jobject speculative_decoding_mode) {
+  return nativeCreateSessionV0202(
+      env, thiz, engine_pointer, sampler_config_obj, lora_path_str,
+      audio_lora_path_str, enable_speculative_decoding,
+      speculative_decoding_mode, nullptr);
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeCreateConversation)(
+    JNIEnv* env, jclass thiz, jlong engine_pointer, jobject sampler_config_obj,
+    jstring messages_json_string, jstring tools_description_json_string,
+    jstring channels_json_string, jstring extra_context_json_string,
+    jboolean enable_constrained_decoding,
+    jobject filter_channel_content_from_kv_cache_obj,
+    jstring overwrite_prompt_template, jstring lora_path_str,
+    jstring audio_lora_path_str, jboolean prefill_preface_on_init,
+    jint max_output_token, jobject thinking_config_obj,
+    jboolean enable_response_format, jobject enable_speculative_decoding,
+    jobject speculative_decoding_mode) {
+  return nativeCreateConversationV0202(
+      env, thiz, engine_pointer, sampler_config_obj, messages_json_string,
+      tools_description_json_string, channels_json_string,
+      extra_context_json_string, enable_constrained_decoding,
+      filter_channel_content_from_kv_cache_obj, overwrite_prompt_template,
+      lora_path_str, audio_lora_path_str, prefill_preface_on_init,
+      max_output_token, thinking_config_obj, enable_response_format,
+      enable_speculative_decoding, speculative_decoding_mode, nullptr);
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeSendMessage)(
+    JNIEnv* env, jclass thiz, jlong conversation_pointer,
+    jstring messageJSONString, jstring extraContextJsonString,
+    jobject visual_token_budget, jobject repetition_penalty_config_obj,
+    jobject no_repeat_ngram_config_obj, jintArray suppress_tokens_array,
+    jint max_output_token, jobject thinking_config_obj, jint constraint_type,
+    jstring constraint_string) {
+  return nativeSendMessageV0202(
+      env, thiz, conversation_pointer, messageJSONString,
+      extraContextJsonString, visual_token_budget,
+      repetition_penalty_config_obj, no_repeat_ngram_config_obj,
+      suppress_tokens_array, max_output_token, thinking_config_obj,
+      constraint_type, constraint_string, 0, nullptr);
+}
+
+// v120 probe DEX uses the earlier descriptor.
+LITERTLM_JNIEXPORT void JNICALL JNI_METHOD(nativeSendMessageAsync)(
+    JNIEnv* env, jclass thiz, jlong conversation_pointer,
+    jstring messageJSONString, jstring extraContextJsonString,
+    jobject callback, jobject visual_token_budget,
+    jobject repetition_penalty_config_obj, jobject no_repeat_ngram_config_obj,
+    jintArray suppress_tokens_array, jint max_output_token,
+    jobject thinking_config_obj, jint constraint_type,
+    jstring constraint_string) {
+  nativeSendMessageAsyncV0202(
+      env, thiz, conversation_pointer, messageJSONString,
+      extraContextJsonString, callback, visual_token_budget,
+      repetition_penalty_config_obj, no_repeat_ngram_config_obj,
+      suppress_tokens_array, max_output_token, thinking_config_obj,
+      constraint_type, constraint_string, 0, nullptr);
+}
+
+LITERTLM_JNIEXPORT jstring JNICALL
+JNI_METHOD(nativeForgeConversationSessionEvidence)(JNIEnv* env, jclass thiz,
+                                                   jlong conversation_pointer) {
+  auto* conversation = reinterpret_cast<Conversation*>(conversation_pointer);
+  const auto mode = conversation->ForgeSessionMtpMode();
+  using Mode = litert::lm::SpeculativeDecodingMode;
+  nlohmann::ordered_json receipt = {
+      {"sessionMtpMode", mode == Mode::kOn ? "on" :
+                         mode == Mode::kOff ? "off" : "auto"}};
+  auto info = conversation->GetBenchmarkInfo();
+  if (info.ok() && info->GetExecutorStats().has_value()) {
+    const auto& stats = *info->GetExecutorStats();
+    receipt["mtpCounts"] = {stats.mtp_rounds(), stats.mtp_num_draft_tokens(),
+                            stats.mtp_num_accepted_tokens()};
+  }
+  return NewStringStandardUTF(env, receipt.dump());
+}
+
+// This G5 conversation probe has no Forge adaptive-template executor.
+LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeForgeTemplateCapabilities)(
+    JNIEnv* env, jclass thiz) {
+  return NewStringStandardUTF(env, "{}");
+}
+
+LITERTLM_JNIEXPORT jlong JNICALL JNI_METHOD(nativeForgeCreateAdaptiveSession)(
+    JNIEnv* env, jclass thiz, jlong engine_pointer, jobject sampler) {
+  ThrowLiteRtLmJniException(env, "Forge adaptive templates unavailable in this G5 probe");
+  return 0;
+}
+
+LITERTLM_JNIEXPORT jstring JNICALL JNI_METHOD(nativeForgeExecuteTemplate)(
+    JNIEnv* env, jclass thiz, jlong session_pointer, jbyteArray plan_bytes) {
+  ThrowLiteRtLmJniException(env, "Forge adaptive templates unavailable in this G5 probe");
+  return nullptr;
 }
 
 }  // extern "C"

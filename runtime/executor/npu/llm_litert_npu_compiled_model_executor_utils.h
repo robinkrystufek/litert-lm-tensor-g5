@@ -88,6 +88,7 @@ struct LatencyStats {
   uint64_t decode_token_queue_latency_us = 0;
 
   // MTP / Speculative Decoding latency stats.
+  int mtp_rounds = 0;
   int mtp_num_draft_tokens = 0;
   int mtp_num_accepted_tokens = 0;
 };

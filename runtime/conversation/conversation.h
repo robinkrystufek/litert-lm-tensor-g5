@@ -650,6 +650,11 @@ class Conversation {
   // Returns the configuration used for creating the Conversation.
   const ConversationConfig& GetConfig() const { return config_; }
 
+  // Actual session config, including the speculative mode resolved by Engine.
+  auto ForgeSessionMtpMode() const {
+    return session_->GetSessionConfig().GetSpeculativeDecodingConfig().mode;
+  }
+
   // Returns the number of tokens in the conversation KV Cache (prefill +
   // decode). This call does not wait for in-flight session tasks and is safe
   // to call from within `SendMessageAsync` callbacks. Note that when channel

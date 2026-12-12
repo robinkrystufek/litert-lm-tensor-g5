@@ -177,6 +177,40 @@ void UnpackInt4Row(const uint8_t* packed_data, float scale, int col_size,
 }
 #endif
 
+void UnpackInt2Row(const uint8_t* packed_data, float scale, int col_size,
+                   float* output) {
+  int j = 0;
+#if defined(__ANDROID__) && defined(__ARM_NEON) && defined(__aarch64__)
+  const uint8x16_t code_mask = vdupq_n_u8(0x33);
+  const uint8x16_t sign_mask = vdupq_n_u8(0x22);
+  const uint8x16_t nibble_mask = vdupq_n_u8(0x0f);
+  auto extend_signs = [&](uint8x16_t codes) {
+    const uint8x16_t signs = vandq_u8(codes, sign_mask);
+    return vorrq_u8(codes,
+                    vorrq_u8(vshlq_n_u8(signs, 1), vshlq_n_u8(signs, 2)));
+  };
+  for (; j <= col_size - 64; j += 64) {
+    const uint8x16_t packed = vld1q_u8(packed_data + j / 4);
+    const uint8x16_t even = extend_signs(vandq_u8(packed, code_mask));
+    const uint8x16_t odd =
+        extend_signs(vandq_u8(vshrq_n_u8(packed, 2), code_mask));
+    uint8x16x2_t widened{{
+        vorrq_u8(vandq_u8(even, nibble_mask), vshlq_n_u8(odd, 4)),
+        vorrq_u8(vshrq_n_u8(even, 4), vandq_u8(odd, vdupq_n_u8(0xf0))),
+    }};
+    uint8_t int4[32];
+    vst2q_u8(int4, widened);
+    UnpackInt4Row(int4, scale, 64, output + j);
+  }
+#endif
+  const float shifted_scale = scale / 16.0f;
+  for (; j < col_size; ++j) {
+    const int code = (packed_data[j / 4] >> (2 * (j % 4))) & 3;
+    const int signed_code = (code ^ 2) - 2;
+    output[j] = static_cast<float>(signed_code * 16) * shifted_scale;
+  }
+}
+
 void DequantizeInt8Row(const int8_t* packed_data, float scale, int col_size,
                        float* output) {
   for (int i = 0; i < col_size; ++i) {
@@ -324,7 +358,10 @@ absl::Status HWPerLayerEmbeddingLookup(
   }
 
   size_t row_size_bytes = 0;
-  if (ple_table_element_type == litert::ElementType::Int4) {
+  if (ple_table_element_type == litert::ElementType::Int2 &&
+      ple_embedding_dim > 0 && ple_embedding_dim % 4 == 0) {
+    row_size_bytes = ple_embedding_dim / 4;
+  } else if (ple_table_element_type == litert::ElementType::Int4) {
     row_size_bytes = ple_embedding_dim / 2;
   } else if (ple_table_element_type == litert::ElementType::Int8) {
     row_size_bytes = ple_embedding_dim;
@@ -358,7 +395,9 @@ absl::Status HWPerLayerEmbeddingLookup(
       scale *= mul_scale;
 
       if (output_type == litert::ElementType::Int16) {
-        if (ple_table_element_type == litert::ElementType::Int4) {
+        if (ple_table_element_type == litert::ElementType::Int2) {
+          UnpackInt2Row(row_data, scale, ple_embedding_dim, row_float.data());
+        } else if (ple_table_element_type == litert::ElementType::Int4) {
           UnpackInt4Row(row_data, scale, ple_embedding_dim, row_float.data());
         } else if (ple_table_element_type == litert::ElementType::Int8) {
           DequantizeInt8Row(reinterpret_cast<const int8_t*>(row_data), scale,
@@ -378,7 +417,9 @@ absl::Status HWPerLayerEmbeddingLookup(
         float* float_output = static_cast<float*>(output_buffer) +
                               t * num_tables * ple_embedding_dim +
                               table_idx * ple_embedding_dim;
-        if (ple_table_element_type == litert::ElementType::Int4) {
+        if (ple_table_element_type == litert::ElementType::Int2) {
+          UnpackInt2Row(row_data, scale, ple_embedding_dim, float_output);
+        } else if (ple_table_element_type == litert::ElementType::Int4) {
           UnpackInt4Row(row_data, scale, ple_embedding_dim, float_output);
         } else if (ple_table_element_type == litert::ElementType::Int8) {
           DequantizeInt8Row(reinterpret_cast<const int8_t*>(row_data), scale,

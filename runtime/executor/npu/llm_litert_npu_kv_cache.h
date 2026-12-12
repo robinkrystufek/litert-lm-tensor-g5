@@ -16,6 +16,7 @@
 #define THIRD_PARTY_ODML_LITERT_LM_RUNTIME_EXECUTOR_NPU_LLM_LITERT_NPU_KV_CACHE_H_
 
 #include <cstdint>
+#include <optional>
 #include <utility>
 
 #include "absl/container/flat_hash_map.h"  // from @com_google_absl
@@ -55,8 +56,8 @@ absl::Status HWKVCacheUpdate(
     absl::flat_hash_map<absl::string_view, ::litert::TensorBuffer>& in_buffers,
     absl::flat_hash_map<absl::string_view, ::litert::TensorBuffer>& out_buffers,
     const NpuGraphLayout* layout,
-    const absl::flat_hash_map<absl::string_view, HWQuantParams>& quant_params =
-        {});
+    const absl::flat_hash_map<absl::string_view, HWQuantParams>& quant_params = {},
+    std::optional<int> retained_count = std::nullopt);
 
 enum class KVCacheUpdateMethod {
   kModel,
@@ -68,6 +69,7 @@ struct CacheUpdateSignatures {
   static constexpr absl::string_view kVerifyCacheUpdate = "verify_cache_update";
   static constexpr absl::string_view kInputPos = "input_pos";
   static constexpr absl::string_view kInputValidMask = "valid_mask";
+  static constexpr absl::string_view kRetainedCount = "retained_count";
 };
 
 // =============================================================================
@@ -145,8 +147,9 @@ class NpuKVCache {
 
   // --- Stage 3: Speculative Decoding (Verify Commit) ---
   absl::Status SetVerifyPos(int start_step);
-  absl::Status CommitVerifiedKVCache(int start_step,
-                                     absl::string_view signature = "");
+  absl::Status CommitVerifiedKVCache(
+      int start_step, absl::string_view signature = "",
+      std::optional<int> retained_count = std::nullopt);
 
   // --- Stage 4: Dynamic Context Migration ---
   // Copies the first `active_seq_len` tokens from `src_buffers` into

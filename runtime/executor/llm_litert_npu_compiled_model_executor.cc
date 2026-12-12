@@ -19,6 +19,7 @@
 #include <cstdint>
 #include <cstdlib>
 #include <cstring>
+#include <fstream>
 #include <memory>
 #include <optional>
 #include <random>
@@ -57,7 +58,8 @@
 #include "litert/cc/litert_options.h"  // from @litert
 #include "litert/cc/litert_ranked_tensor_type.h"  // from @litert
 #include "litert/cc/litert_tensor_buffer.h"  // from @litert
-#include "litert/cc/litert_tensor_buffer_types.h"  // from @litert
+#include "litert/cc/litert_tensor_buffer_types.h"
+#include "litert/cc/options/litert_cpu_options.h"  // from @litert
 #include "runtime/components/constrained_decoding/constrained_decoder.h"
 #include "runtime/components/model_resources.h"
 #include "runtime/components/sampler_factory.h"
@@ -66,6 +68,7 @@
 #include "runtime/executor/executor_settings_base.h"
 #include "runtime/executor/litert/legacy_map_state.h"
 #include "runtime/executor/litert_compiled_model_executor_utils.h"
+#include "runtime/executor/executor_stats.h"
 #include "runtime/executor/llm_executor_io_types.h"
 #include "runtime/executor/llm_executor_processed_tokens.h"
 #include "runtime/executor/llm_executor_settings.h"
@@ -89,6 +92,14 @@
 namespace litert::lm {
 
 namespace {
+
+// Experimental fixed depth. Leave ordinary W1 and standard three-draft mode
+// alone while the app-owned marker is absent.
+bool FixedTwoArmed() {
+  return std::ifstream(
+      "/data/user/0/app.forgegm.trial.npumtp.hybridprobe/files/fg_fixed_two")
+      .good();
+}
 using ::litert::CompiledModel;
 using ::litert::Environment;
 using ::litert::Expected;
@@ -1529,8 +1540,23 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
                          << " draft tokens. Bonus: "
                          << rs_result.bonus_token_id;
 
+
+  if (FixedTwoArmed()) {
+    if (draft_tokens.size() != 2 || rs_result.num_accepted > 2) {
+      return absl::InternalError("Fixed two attempted to retain a dummy token.");
+    }
+    ABSL_LOG(INFO) << "FG_FIXED_TWO physical=" << mtp_start_step
+                   << " anchor=" << mtp_start_token_id
+                   << " proposed=" << absl::StrJoin(draft_tokens, ",")
+                   << " accepted=" << rs_result.num_accepted
+                   << " retained=" << 1 + rs_result.num_accepted
+                   << " bonus=" << rs_result.bonus_token_id;
+  }
   auto start_commit = absl::Now();
-  LITERT_RETURN_IF_ERROR(CommitVerifiedKVCache(mtp_start_step));
+  // The verifier KV slices include the starting token and all drafts.
+  // Commit only the starting token and drafts accepted by the verifier.
+  LITERT_RETURN_IF_ERROR(
+      CommitVerifiedKVCache(mtp_start_step, 1 + rs_result.num_accepted));
   latency_stats_.decode_cache_update_inference_latency_us +=
       absl::ToInt64Microseconds(absl::Now() - start_commit);
 
@@ -1595,6 +1621,9 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
   latency_stats_.decode_num_tokens++;
   latency_stats_.decode_e2e_latency_us +=
       absl::ToInt64Microseconds(absl::Now() - start);
+  ++latency_stats_.mtp_rounds;
+  latency_stats_.mtp_num_draft_tokens += draft_tokens.size();
+  latency_stats_.mtp_num_accepted_tokens += rs_result.num_accepted;
   return std::vector<std::vector<int>>{{first_token_id}};
 }
 
@@ -2184,7 +2213,7 @@ LlmLiteRtNpuCompiledModelExecutor::RunDrafterLoop(int start_step,
           .verify_output_buffers[MtpSignatures::kInputActivations]
           .TensorType());
   const int drafter_sequence_length =
-      verify_output_tensor_type.Layout().Dimensions()[1] - 1;
+      FixedTwoArmed() ? 2 : verify_output_tensor_type.Layout().Dimensions()[1] - 1;
   auto& ctx = drafter_context_.value();
   auto& aux_ctx = drafter_aux_context_.value();
 
@@ -2513,6 +2542,16 @@ absl::Status LlmLiteRtNpuCompiledModelExecutor::RunVerifierBatch(
     verify_ids.push_back(id);
   }
 
+  const bool two_draft_round = FixedTwoArmed();
+  if (two_draft_round) {
+    if (draft_tokens.size() != 2) {
+      return absl::InternalError("Fixed two requires exactly two real proposals.");
+    }
+    // Ordinary W4 causality hides the dummy row from all three useful rows.
+    // Its own output is excluded from rejection sampling and cache commit.
+    verify_ids.push_back(current_token_id);
+  }
+
   auto start_embedder = absl::Now();
   LITERT_RETURN_IF_ERROR(main_embedder_.RunVerify(verify_ids));
   latency_stats_.decode_embedder_inference_latency_us +=
@@ -2619,16 +2658,15 @@ LlmLiteRtNpuCompiledModelExecutor::PerformRejectionSampling(
   if (num_accepted == draft_tokens.size()) {
     bonus_token_id = all_verifier_sampled[num_accepted];
   }
-  latency_stats_.mtp_num_draft_tokens += draft_tokens.size();
-  latency_stats_.mtp_num_accepted_tokens += num_accepted;
 
   return RejectionSamplingResult{num_accepted, bonus_token_id};
 }
 
 absl::Status LlmLiteRtNpuCompiledModelExecutor::CommitVerifiedKVCache(
-    int start_step) {
+    int start_step, int retained_count) {
   return main_cache_.CommitVerifiedKVCache(
-      start_step, ActiveContextGroup().verify_aux_signatures.cache_update);
+      start_step, ActiveContextGroup().verify_aux_signatures.cache_update,
+      retained_count);
 }
 
 absl::Status LlmLiteRtNpuCompiledModelExecutor::SetCurrentStep(int new_step) {
@@ -2794,6 +2832,26 @@ absl::StatusOr<int> LlmLiteRtNpuCompiledModelExecutor::GetVocabSize() {
 
 const LatencyStats& LlmLiteRtNpuCompiledModelExecutor::GetLatencyStats() const {
   return latency_stats_;
+}
+
+std::optional<ExecutorStats>
+LlmLiteRtNpuCompiledModelExecutor::GetExecutorStats() const {
+  return ExecutorStats{
+      .module_name = std::string(kLlmModuleName),
+      .metrics = {
+          {std::string(kMtpRoundsMetric), int64_t{latency_stats_.mtp_rounds}},
+          {std::string(kMtpNumDraftTokensMetric),
+           int64_t{latency_stats_.mtp_num_draft_tokens}},
+          {std::string(kMtpNumAcceptedTokensMetric),
+           int64_t{latency_stats_.mtp_num_accepted_tokens}},
+      },
+  };
+}
+
+void LlmLiteRtNpuCompiledModelExecutor::ResetExecutorStats() {
+  latency_stats_.mtp_rounds = 0;
+  latency_stats_.mtp_num_draft_tokens = 0;
+  latency_stats_.mtp_num_accepted_tokens = 0;
 }
 
 absl::Status LlmLiteRtNpuCompiledModelExecutor::Reset() {
@@ -3423,6 +3481,14 @@ LlmLiteRtNpuCompiledModelExecutor::Create(
   // automatically.
   LITERT_ASSIGN_OR_RETURN(
       auto options, CreateLiteRtNpuOptions(mutable_settings, is_dynamic_model));
+  // Fixed-context G5 probe: leave dispatch and CPU kernel policy unchanged
+  // while testing a bounded thread count for CPU fallback in the text graph.
+  if (!is_dynamic_model) {
+    constexpr int kProbeCpuFallbackThreads = 4;
+    LITERT_ASSIGN_OR_RETURN(auto& cpu_options,
+                            options.GetOptions<::litert::CpuOptions>());
+    LITERT_RETURN_IF_ERROR(cpu_options.SetNumThreads(kProbeCpuFallbackThreads));
+  }
   LITERT_ASSIGN_OR_RETURN(
       CompiledModel text_decoder_compiled_model,
       CompiledModel::Create(env, text_decoder_model->Get(), options));

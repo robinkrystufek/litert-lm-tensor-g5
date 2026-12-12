@@ -771,6 +771,7 @@ cc_library(
     srcs = ["llm_litert_npu_compiled_model_executor.cc"],
     hdrs = ["llm_litert_npu_compiled_model_executor.h"],
     deps = [
+        ":executor_stats",
         ":executor_settings_base",
         ":litert_compiled_model_executor_utils",
         ":llm_executor",
@@ -807,6 +808,7 @@ cc_library(
         "@litert//litert/cc:litert_ranked_tensor_type",
         "@litert//litert/cc:litert_tensor_buffer",
         "@litert//litert/cc:litert_tensor_buffer_types",
+        "@litert//litert/cc/options:litert_cpu_options",
         "//runtime/components:model_resources",
         "//runtime/components:sampler",
         "//runtime/components:sampler_factory",

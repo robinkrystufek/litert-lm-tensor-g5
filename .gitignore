@@ -3,3 +3,4 @@
 /js/packages/core/wasm/
 /js/packages/core/spec_dist/
 node_modules/
+prebuilt/android_arm64/*.so

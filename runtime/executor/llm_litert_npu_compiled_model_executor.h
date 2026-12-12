@@ -202,6 +202,8 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
   // Prints the latency stats for the executor.  Intended to be used for
   // profiling.
   const LatencyStats& GetLatencyStats() const;
+  std::optional<ExecutorStats> GetExecutorStats() const override;
+  void ResetExecutorStats() override;
 
   // Resets all of the internal states.
   absl::Status Reset() override;
@@ -433,7 +435,7 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
       const ::litert::TensorBuffer& verifier_logits_buffer);
 
   // Commit the verified KV cache for MTP.
-  absl::Status CommitVerifiedKVCache(int start_step);
+  absl::Status CommitVerifiedKVCache(int start_step, int retained_count);
 
   // Determines the logical maximum sequence length (`max_num_tokens`) for the
   // NPU model.
