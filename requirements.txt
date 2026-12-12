@@ -65,7 +65,7 @@ requests==2.33.1
 rouge-score==0.1.2
 rpds-py==2026.6.3
 sacrebleu==2.6.0
-scikit-learn==1.8.0
+scikit-learn==1.9.1
 scipy==1.17.1
 six==1.17.0
 sqlitedict==2.1.0
