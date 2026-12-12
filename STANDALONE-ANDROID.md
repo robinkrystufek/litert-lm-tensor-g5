@@ -1,6 +1,6 @@
 # Android arm64 JNI for the Tensor G5 companion
 
-This private source mirror derives from [upstream LiteRT-LM v0.20.2](https://github.com/google-ai-edge/LiteRT-LM/tree/5a1cfa11ddc9c46c81a9641224ab4204c1ae8f83). Its source-history commits retain upstream attribution and topology where possible. Commit IDs changed when runtime binaries, model fixtures and related binary artifacts were removed from history. Use the public repository for the original upstream refs and optional test assets.
+This private source mirror derives from [upstream LiteRT-LM v0.20.2](https://github.com/google-ai-edge/LiteRT-LM/tree/5a1cfa11ddc9c46c81a9641224ab4204c1ae8f83). Its source-history commits retain upstream attribution and topology where possible. Commit IDs changed when runtime binaries, model fixtures and related binary artifacts were removed from history. Use the public repository for the original upstream refs and optional test assets. See [the complete original-to-filtered commit map](UPSTREAM-COMMIT-MAP.tsv). An all-zero filtered SHA identifies a commit removed during filtering.
 
 The local changes preserve the tested Kotlin JNI compatibility, NPU executor and cache changes, and exported APIs used by the [G5 companion](https://github.com/robinkrystufek/tensor-g5-companion). The companion is a separate executable. The source base retains its Apache 2.0 license and copyright notices.
 
