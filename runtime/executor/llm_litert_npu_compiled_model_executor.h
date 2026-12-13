@@ -18,6 +18,7 @@
 #include <atomic>
 #include <cstddef>
 #include <cstdint>
+#include <deque>
 #include <memory>
 #include <optional>
 #include <random>
@@ -181,6 +182,12 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
   absl::Status UpdateRuntimeConfig(
       const RuntimeConfig& runtime_config) override {
     if (runtime_config.sampler_params.has_value()) {
+      if (runtime_config.sampler_params->seed() != sampler_params_.seed()) {
+        if (npu_config_.enable_npu_sampled_mtp_verification) {
+          DiscardSpeculativeState();
+        }
+        rand_gen_.reset();
+      }
       sampler_params_ = *runtime_config.sampler_params;
     }
     return absl::OkStatus();
@@ -433,6 +440,11 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
   absl::StatusOr<RejectionSamplingResult> PerformRejectionSampling(
       const std::vector<int>& draft_tokens,
       const ::litert::TensorBuffer& verifier_logits_buffer);
+  absl::StatusOr<RejectionSamplingResult> VerifySampledDraft(
+      const std::vector<int>& draft_tokens,
+      const ::litert::TensorBuffer& verifier_logits_buffer,
+      std::default_random_engine& rng,
+      std::vector<std::default_random_engine>& rng_after_token);
 
   // Commit the verified KV cache for MTP.
   absl::Status CommitVerifiedKVCache(int start_step, int retained_count);
@@ -572,6 +584,8 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
   absl::StatusOr<int> SampleFromFloatLogits(
       const ::litert::TensorBuffer& float_logits,
       std::default_random_engine& rand_gen);
+  absl::StatusOr<int> SampleMainDecodeLogits(
+      const ::litert::TensorBuffer& logits, std::default_random_engine& rng);
 
   // Clears all buffers in the provided 'buffers' map that belong to the KV
   // cache.
@@ -653,6 +667,8 @@ class LlmLiteRtNpuCompiledModelExecutor : public LlmExecutor {
   // `sampler_params_.seed()` on first use (like the session generator of
   // `LlmLiteRtCompiledModelExecutorBase`).
   std::optional<std::default_random_engine> rand_gen_;
+  // Publish the saved RNG state as each verified token is returned.
+  std::deque<std::default_random_engine> pending_rng_checkpoints_;
 
   // Internal timestep.
   int current_step_ = 0;

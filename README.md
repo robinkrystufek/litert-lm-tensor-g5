@@ -2,6 +2,12 @@
 
 This LiteRT-LM v0.20.2 source mirror provides the Android arm64 JNI library used by the [Tensor G5 companion](https://github.com/robinkrystufek/tensor-g5-companion). The [Android JNI release](https://github.com/robinkrystufek/litert-lm-tensor-g5/releases/tag/v0.20.2-g5.1) contains the library used with the compact Gemma 4 E4B IT package on Pixel. To run the model, start with the [companion smoke test](https://github.com/robinkrystufek/tensor-g5-companion#smoke-test). To rebuild the library, use the [Android arm64 build guide](STANDALONE-ANDROID.md).
 
+## Sampling on Tensor G5
+
+For the stock LiteRT-LM v0.20.2 Tensor G5 path, enable non-greedy NPU sampling with `--enable_npu_non_greedy_sampling=true --speculative_decoding=off`. Greedy decoding supports MTP on stock. For sampled MTP with the runtime-optimized package, build the [modified Tensor G5 companion](https://github.com/robinkrystufek/tensor-g5-companion#build-from-source) and select depth 3. Its Strategy B run on Pixel 10 Pro reached **15.02 / 12.60 / 10.71 native decode tok/s** for Logic, Thermodynamics and Prose respectively at temperature 1.0, top-p 0.95 and top-k 6.
+
+The opt-in `NpuConfig::enable_npu_sampled_mtp_verification` in this fork targets the conventional executor's FP32 verifier. It has passed Android arm64 object compilation. Its linked JNI and live integration test are pending.
+
 ---
 
 # LiteRT-LM
