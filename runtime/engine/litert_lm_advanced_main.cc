@@ -94,6 +94,9 @@ ABSL_FLAG(bool, enable_debugger, false,
           "(overwriting any existing captures for that session). Requires "
           "--cache_dir to be set to a writable directory and "
           "--disable_cache=false.");
+ABSL_FLAG(bool, enable_npu_sampled_mtp_verification, false,
+          "Enable sampled MTP verification for conventional NPU FP32 logits. "
+          "Requires --enable_npu_non_greedy_sampling and MTP enabled.");
 ABSL_FLAG(int, min_log_severity, -1,
           "Minimum log severity (-1:Default Behavior, 0:Verbose, 1:Debug, "
           "2:Info, 3:Warning, 4:Error, 5:Fatal, 1000:Silent)");
@@ -390,6 +393,8 @@ absl::Status MainHelper(int argc, char** argv) {
   settings.use_hw_ple_for_npu = absl::GetFlag(FLAGS_use_hw_ple_for_npu);
   settings.enable_npu_non_greedy_sampling =
       absl::GetFlag(FLAGS_enable_npu_non_greedy_sampling);
+  settings.enable_npu_sampled_mtp_verification =
+      absl::GetFlag(FLAGS_enable_npu_sampled_mtp_verification);
   settings.enable_npu_debug_logging =
       absl::GetFlag(FLAGS_enable_npu_debug_logging);
   settings.disable_input_prompt_as_hint =
