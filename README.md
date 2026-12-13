@@ -1,9 +1,6 @@
-# LiteRT-LM for Tensor G5
+# LiteRT-LM JNI for Tensor G5
 
-This private LiteRT-LM v0.20.2 mirror provides the Android arm64 JNI library used by the Tensor G5 text executor. The tested JNI source is pinned at `ce3399a0269db601d95ad73bf1b9acbbfb7339d3`.
-
-- [Build the Android JNI library](STANDALONE-ANDROID.md)
-- [Build and run the Tensor G5 companion](https://github.com/robinkrystufek/tensor-g5-companion)
+This LiteRT-LM v0.20.2 source mirror provides the Android arm64 JNI library used by the [Tensor G5 companion](https://github.com/robinkrystufek/tensor-g5-companion). The [Android JNI release](https://github.com/robinkrystufek/litert-lm-tensor-g5/releases/tag/v0.20.2-g5.1) contains the library used with the compact Gemma 4 E4B IT package on Pixel. To run the model, start with the [companion smoke test](https://github.com/robinkrystufek/tensor-g5-companion#smoke-test). To rebuild the library, use the [Android arm64 build guide](STANDALONE-ANDROID.md).
 
 ---
 
