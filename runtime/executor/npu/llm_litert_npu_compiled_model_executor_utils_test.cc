@@ -1930,6 +1930,16 @@ class LlmLiteRtNpuCloneContextTest : public DrafterContextTest {
       std::default_random_engine& rand_gen) {
     return executor.SampleFromFloatLogits(float_logits, rand_gen);
   }
+
+  static absl::StatusOr<std::pair<int, int>> VerifySampledDraft(
+      LlmLiteRtNpuCompiledModelExecutor& executor,
+      const std::vector<int>& draft, const TensorBuffer& logits,
+      std::default_random_engine& rng,
+      std::vector<std::default_random_engine>& checkpoints) {
+    auto result = executor.VerifySampledDraft(draft, logits, rng, checkpoints);
+    if (!result.ok()) return result.status();
+    return std::make_pair(result->num_accepted, result->bonus_token_id);
+  }
 };
 
 namespace {
@@ -2175,6 +2185,39 @@ TEST_F(LlmLiteRtNpuCloneContextTest,
   ASSERT_OK_AND_ASSIGN(int greedy_token,
                        SampleFromFloatLogits(*executor, logits, rng_a));
   EXPECT_EQ(greedy_token, 5);
+}
+
+TEST_F(LlmLiteRtNpuCloneContextTest, SampledVerifierStopsDrawingAfterRejection) {
+  std::vector<NpuContextGroup> groups;
+  groups.emplace_back();
+  auto executor = MakeExecutor(std::move(groups), {16}, /*current_step=*/0);
+  proto::SamplerParameters params;
+  params.set_type(proto::SamplerParameters::TOP_P);
+  params.set_k(3);
+  params.set_p(0.95f);
+  params.set_temperature(0.75f);
+  ASSERT_OK(executor->UpdateRuntimeConfig({.sampler_params = params}));
+
+  const std::vector<float> row = {10, 9, 8, 7};
+  const auto plain = CreateTensorBufferWithDims(row, ElementType::Float32,
+                                                {1, 1, 4});
+  std::default_random_engine reference_rng(42), speculative_rng(42);
+  ASSERT_OK_AND_ASSIGN(int first,
+                       SampleFromFloatLogits(*executor, plain, reference_rng));
+  const auto first_checkpoint = reference_rng;
+  ASSERT_OK_AND_ASSIGN(int correction,
+                       SampleFromFloatLogits(*executor, plain, reference_rng));
+  std::vector<float> rows;
+  for (int i = 0; i < 4; ++i) rows.insert(rows.end(), row.begin(), row.end());
+  const auto batch =
+      CreateTensorBufferWithDims(rows, ElementType::Float32, {1, 4, 4});
+  std::vector<std::default_random_engine> checkpoints;
+  ASSERT_OK_AND_ASSIGN(auto verified,
+      VerifySampledDraft(*executor, {first, (correction + 1) % 4, 0},
+                         batch, speculative_rng, checkpoints));
+  EXPECT_EQ(verified, std::make_pair(1, correction));
+  EXPECT_EQ(speculative_rng, reference_rng);
+  EXPECT_EQ(checkpoints, (std::vector{first_checkpoint, reference_rng}));
 }
 
 }  // namespace

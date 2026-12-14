@@ -1232,6 +1232,22 @@ absl::StatusOr<int> LlmLiteRtNpuCompiledModelExecutor::SampleFromFloatLogits(
   return sampled_ids[0];
 }
 
+absl::StatusOr<int> LlmLiteRtNpuCompiledModelExecutor::SampleMainDecodeLogits(
+    const ::litert::TensorBuffer& logits, std::default_random_engine& rng) {
+  if (!sampling_logits_buffer_.has_value()) {
+    LITERT_ASSIGN_OR_RETURN(int vocab_size, GetVocabSize());
+    LITERT_ASSIGN_OR_RETURN(
+        sampling_logits_buffer_,
+        CreateTensorBuffer<float>({1, 1, vocab_size},
+                                  ::litert::TensorBufferType::kHostMemory,
+                                  env_));
+  }
+  LITERT_RETURN_IF_ERROR(
+      DequantizeLogits(logits, *sampling_logits_buffer_, per_tensor_logits_scale_,
+                       per_tensor_logits_zero_point_, false));
+  return SampleFromFloatLogits(*sampling_logits_buffer_, rng);
+}
+
 absl::StatusOr<std::vector<std::vector<int>>>
 LlmLiteRtNpuCompiledModelExecutor::DecodeNonSpeculative(
     const ExecutorDecodeParams& decode_params, absl::Time start_time) {
@@ -1295,20 +1311,8 @@ LlmLiteRtNpuCompiledModelExecutor::DecodeNonSpeculative(
               decode_logits_buf,
               npu_config_.enable_neon_for_npu_greedy_sampling.value_or(false)));
     } else {
-      if (!sampling_logits_buffer_.has_value()) {
-        LITERT_ASSIGN_OR_RETURN(int vocab_size, GetVocabSize());
-        LITERT_ASSIGN_OR_RETURN(
-            sampling_logits_buffer_,
-            CreateTensorBuffer<float>(
-                {1, 1, vocab_size}, ::litert::TensorBufferType::kHostMemory,
-                env_));
-      }
-      LITERT_RETURN_IF_ERROR(DequantizeLogits(
-          decode_logits_buf, *sampling_logits_buffer_, per_tensor_logits_scale_,
-          per_tensor_logits_zero_point_, false));
       LITERT_ASSIGN_OR_RETURN(
-          max_index,
-          SampleFromFloatLogits(*sampling_logits_buffer_, *rand_gen_));
+          max_index, SampleMainDecodeLogits(decode_logits_buf, *rand_gen_));
     }
     latency_stats_.decode_sampling_latency_us +=
         absl::ToInt64Microseconds(absl::Now() - start_sample);
@@ -1361,6 +1365,10 @@ LlmLiteRtNpuCompiledModelExecutor::PopPendingAcceptedToken(
   }
   LITERT_RETURN_IF_ERROR(
       processed_tokens_.AddPendingInputToken({std::move(next_token)}));
+  if (!pending_rng_checkpoints_.empty()) {
+    rand_gen_ = pending_rng_checkpoints_.front();
+    pending_rng_checkpoints_.pop_front();
+  }
   current_step_++;
   latency_stats_.decode_token_queue_latency_us +=
       absl::ToInt64Microseconds(absl::Now() - start_queue);
@@ -1377,6 +1385,7 @@ void LlmLiteRtNpuCompiledModelExecutor::DiscardSpeculativeState() {
                            << " accepted but not returned MTP tokens.";
   }
   pending_accepted_tokens_.clear();
+  pending_rng_checkpoints_.clear();
   last_verify_activations_.clear();
   has_valid_verify_activations_ = false;
 }
@@ -1408,8 +1417,8 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
   }
 
   // Early return for non-speculative decode if MTP is not enabled, explicitly
-  // disabled in decode params, constrained decoding is requested, or non-greedy
-  // sampling is active (MTP verification is greedy-only).
+  // disabled in decode params, constrained decoding is requested, or the
+  // sampled verifier is unavailable for this executor.
   const std::optional<SpeculativeDecodingMode>& speculative_decoding_mode =
       decode_params.GetSpeculativeDecodingConfig().mode;
   if (speculative_decoding_type_ != SpeculativeDecodingType::kMTP &&
@@ -1421,10 +1430,33 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
            "mode was off, or the model has no MTP drafter), and the NPU "
            "executor cannot load it lazily; decoding without speculation.";
   }
+  const bool sampled = UseNonGreedySampling();
+  bool sampled_mtp = false;
+  if (sampled && npu_config_.enable_npu_sampled_mtp_verification &&
+      speculative_decoding_type_ == SpeculativeDecodingType::kMTP &&
+      speculative_decoding_mode != SpeculativeDecodingMode::kOff &&
+      decode_params.GetConstrainedDecoder() == nullptr) {
+    sampled_mtp = true;
+    for (const auto& group : context_groups_) {
+      const auto& outputs =
+          group.text_decoder_inference_context.verify_output_buffers;
+      const auto logits = outputs.find(TextDecoderSignatures::kVerifyLogitsOutput);
+      if (logits == outputs.end()) {
+        sampled_mtp = false;
+        break;
+      }
+      LITERT_ASSIGN_OR_RETURN(auto type, logits->second.TensorType());
+      if (type.ElementType() != ::litert::ElementType::Float32) {
+        sampled_mtp = false;
+        break;
+      }
+    }
+  }
   if (speculative_decoding_type_ != SpeculativeDecodingType::kMTP ||
       speculative_decoding_mode == SpeculativeDecodingMode::kOff ||
       decode_params.GetConstrainedDecoder() != nullptr ||
-      UseNonGreedySampling()) {
+      (sampled && !sampled_mtp)) {
+    if (has_valid_verify_activations_) DiscardSpeculativeState();
     return DecodeNonSpeculative(decode_params, start);
   }
   if (speculative_decoding_mode == SpeculativeDecodingMode::kAdaptive) {
@@ -1484,6 +1516,13 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
   LITERT_RETURN_IF_ERROR(SwitchContextSizeIfRequired(
       mtp_start_step + drafter_sequence_length + 1));
 
+  std::optional<std::default_random_engine> speculative_rng;
+  std::vector<std::default_random_engine> rng_after_token;
+  if (sampled_mtp) {
+    speculative_rng =
+        rand_gen_.value_or(std::default_random_engine(sampler_params_.seed()));
+    rng_after_token.reserve(drafter_sequence_length + 2);
+  }
   if (!has_valid_verify_activations_) {
     // Cold start (e.g. right after prefill): we run the main model decode once
     // to produce the initial anchor token and seed activations.
@@ -1494,13 +1533,20 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
 
     // Sample the output of the main decode to get the 'good' token for MTP.
     auto start_sample = absl::Now();
-    LITERT_ASSIGN_OR_RETURN(
-        mtp_start_token_id,
-        ApplyGreedySampling(
-            ActiveContextGroup()
-                .text_decoder_inference_context.decode_output_buffers
-                    [TextDecoderSignatures::kDecodeLogitsOutput],
-            npu_config_.enable_neon_for_npu_greedy_sampling.value_or(false)));
+    auto& logits = ActiveContextGroup()
+                       .text_decoder_inference_context.decode_output_buffers
+                           [TextDecoderSignatures::kDecodeLogitsOutput];
+    if (sampled_mtp) {
+      LITERT_ASSIGN_OR_RETURN(mtp_start_token_id,
+                              SampleMainDecodeLogits(logits, *speculative_rng));
+      rng_after_token.push_back(*speculative_rng);
+    } else {
+      LITERT_ASSIGN_OR_RETURN(
+          mtp_start_token_id,
+          ApplyGreedySampling(
+              logits,
+              npu_config_.enable_neon_for_npu_greedy_sampling.value_or(false)));
+    }
     latency_stats_.decode_sampling_latency_us +=
         absl::ToInt64Microseconds(absl::Now() - start_sample);
   } else {
@@ -1526,13 +1572,14 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
       absl::ToInt64Microseconds(absl::Now() - start_verify);
 
   auto start_rs = absl::Now();
+  const auto& verifier_logits =
+      ActiveContextGroup().text_decoder_inference_context.verify_output_buffers
+          [TextDecoderSignatures::kVerifyLogitsOutput];
   LITERT_ASSIGN_OR_RETURN(
       auto rs_result,
-      PerformRejectionSampling(
-          draft_tokens,
-          ActiveContextGroup()
-              .text_decoder_inference_context.verify_output_buffers
-                  [TextDecoderSignatures::kVerifyLogitsOutput]));
+      sampled_mtp ? VerifySampledDraft(draft_tokens, verifier_logits,
+                                      *speculative_rng, rng_after_token)
+                  : PerformRejectionSampling(draft_tokens, verifier_logits));
   latency_stats_.decode_mtp_rejection_sampling_latency_us +=
       absl::ToInt64Microseconds(absl::Now() - start_rs);
 
@@ -1616,6 +1663,11 @@ LlmLiteRtNpuCompiledModelExecutor::Decode(
   // GetNextUnprocessedToken works correctly.
   LITERT_RETURN_IF_ERROR(
       processed_tokens_.AddPendingInputToken({std::move(first_token)}));
+  if (sampled_mtp) {
+    rand_gen_ = rng_after_token.front();
+    pending_rng_checkpoints_.assign(rng_after_token.begin() + 1,
+                                    rng_after_token.end());
+  }
   current_step_++;
 
   latency_stats_.decode_num_tokens++;
@@ -2588,6 +2640,44 @@ absl::Status LlmLiteRtNpuCompiledModelExecutor::RunVerifierBatch(
 }
 
 absl::StatusOr<LlmLiteRtNpuCompiledModelExecutor::RejectionSamplingResult>
+LlmLiteRtNpuCompiledModelExecutor::VerifySampledDraft(
+    const std::vector<int>& draft_tokens,
+    const ::litert::TensorBuffer& verifier_logits_buffer,
+    std::default_random_engine& rng,
+    std::vector<std::default_random_engine>& rng_after_token) {
+  LITERT_ASSIGN_OR_RETURN(auto tensor_type, verifier_logits_buffer.TensorType());
+  const auto dimensions = tensor_type.Layout().Dimensions();
+  const int draft_count = static_cast<int>(draft_tokens.size());
+  RET_CHECK(dimensions.size() == 3 && dimensions[0] == 1 &&
+            dimensions[1] > draft_count && dimensions[2] > 0 &&
+            tensor_type.ElementType() == ::litert::ElementType::Float32);
+  const int vocab_size = dimensions[2];
+  if (!sampling_logits_buffer_.has_value()) {
+    LITERT_ASSIGN_OR_RETURN(
+        sampling_logits_buffer_,
+        CreateTensorBuffer<float>({1, 1, vocab_size},
+                                  ::litert::TensorBufferType::kHostMemory,
+                                  env_));
+  }
+  LITERT_ASSIGN_OR_RETURN(
+      auto mapping,
+      ::litert::TensorBufferScopedLock::Create(
+          verifier_logits_buffer, ::litert::TensorBuffer::LockMode::kRead));
+  const auto* row = static_cast<const float*>(mapping.second);
+  for (int accepted = 0; accepted <= draft_count; ++accepted, row += vocab_size) {
+    LITERT_RETURN_IF_ERROR(
+        sampling_logits_buffer_->Write(absl::MakeConstSpan(row, vocab_size)));
+    LITERT_ASSIGN_OR_RETURN(
+        int token, SampleFromFloatLogits(*sampling_logits_buffer_, rng));
+    rng_after_token.push_back(rng);
+    if (accepted == draft_count || token != draft_tokens[accepted]) {
+      return RejectionSamplingResult{accepted, token};
+    }
+  }
+  return absl::InternalError("Missing verifier correction or bonus");
+}
+
+absl::StatusOr<LlmLiteRtNpuCompiledModelExecutor::RejectionSamplingResult>
 LlmLiteRtNpuCompiledModelExecutor::PerformRejectionSampling(
     const std::vector<int>& draft_tokens,
     const ::litert::TensorBuffer& verifier_logits_buffer) {
@@ -2870,6 +2960,7 @@ absl::Status LlmLiteRtNpuCompiledModelExecutor::Reset() {
   LITERT_RETURN_IF_ERROR(processed_tokens_.RollBackToStep(0));
   latency_stats_ = {};
   DiscardSpeculativeState();
+  rand_gen_.reset();
 
   for (auto& group : context_groups_) {
     LITERT_RETURN_IF_ERROR(ClearKVCache(
@@ -2922,6 +3013,10 @@ LlmLiteRtNpuCompiledModelExecutor::CloneContext() const {
 
   RuntimeState runtime_state;
   runtime_state.current_step = current_step_;
+  if (rand_gen_.has_value()) {
+    runtime_state.rand_gen =
+        std::make_shared<std::default_random_engine>(*rand_gen_);
+  }
 
   return std::make_unique<LlmContext>(
       std::move(processed_context),
@@ -2938,6 +3033,10 @@ absl::Status LlmLiteRtNpuCompiledModelExecutor::RestoreContext(
   processed_tokens_ = context_data->processed_context().processed_tokens();
   if (context_data->runtime_config().sampler_params.has_value()) {
     sampler_params_ = *context_data->runtime_config().sampler_params;
+  }
+  rand_gen_.reset();
+  if (const auto& saved_rng = context_data->runtime_state().rand_gen) {
+    rand_gen_ = *saved_rng;
   }
 
   if (current_step_ > 0) {

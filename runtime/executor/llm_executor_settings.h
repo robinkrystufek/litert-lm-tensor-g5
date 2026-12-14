@@ -179,6 +179,10 @@ struct NpuConfig {
   // false (greedy) when unset in both user config and model metadata.
   std::optional<bool> enable_npu_non_greedy_sampling = std::nullopt;
 
+  // Opt into sampled verification with a greedy drafter on FP32 MTP
+  // verifiers. This uses the ordinary decode sampler and target RNG.
+  bool enable_npu_sampled_mtp_verification = false;
+
   // Whether enable debug logging for NPU.
   bool enable_npu_debug_logging = false;
 };

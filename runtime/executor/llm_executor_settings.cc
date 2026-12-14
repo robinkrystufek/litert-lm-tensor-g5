@@ -109,6 +109,8 @@ std::ostream& operator<<(std::ostream& os, const NpuConfig& config) {
      << "\n";
   os << "enable_npu_non_greedy_sampling: "
      << print_opt_bool(config.enable_npu_non_greedy_sampling) << "\n";
+  os << "enable_npu_sampled_mtp_verification: "
+     << config.enable_npu_sampled_mtp_verification << "\n";
   os << "enable_npu_debug_logging: " << config.enable_npu_debug_logging << "\n";
   return os;
 }
